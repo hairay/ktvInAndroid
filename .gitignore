@@ -2,6 +2,9 @@
 *.[mM][pP][gG]
 *.[mM][pP]4
 
+# Windows 縮圖快取（檔案總管會在歌庫資料夾內自動產生）
+Thumbs.db
+
 # 網頁版執行期快取（ffmpeg 轉檔產物，可隨時刪除重生）
 cache/
 
