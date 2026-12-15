@@ -38,7 +38,7 @@ node server.js        # 預設 port 3000；PORT 環境變數可改；綁 0.0.0.0
 ## Conventions / Gotchas
 
 - Windows 主機，資料夾名稱為繁體中文（如 `台與男女對唱`）——**保持 UTF-8 編碼**；掃描用 `path.sep` 分割相對路徑。
-- 不是 git repo。沒有 lint、沒有 CI、沒有 typecheck。
+- 已是 git repo（main 分支）。網頁版無測試、無 lint；Android 版有 63 個純 JVM 單元測試（指令見 android/README.md）；兩者皆無 CI、無 typecheck。
 - 本 repo 現有**兩套系統**：上述網頁版（根目錄）＋ `android/`（Android 單機版，見下節）；互不干擾，勿交叉引用。
 
 ## android/（Android 平板單機版）
