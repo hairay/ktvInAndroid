@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive icon 背景：暗色（KTV 環境） -->
+    <color name="ic_launcher_background">#1F1B2E</color>
+</resources>

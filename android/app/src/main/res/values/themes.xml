@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compose 全 UI，主題只需無標題列；實際配色由 Compose（階段 B）負責。 -->
+<resources>
+    <style name="Theme.Ktv" parent="android:Theme.Material.NoActionBar" />
+</resources>

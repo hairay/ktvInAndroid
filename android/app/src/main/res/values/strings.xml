@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 家用 App，字串直接以繁體中文撰寫（不做多語系）。 -->
+<resources>
+    <string name="app_name">家用KTV</string>
+</resources>
