@@ -1,0 +1,13 @@
+# 歌庫影片檔（資料非程式，git 不管理大型二進位；副檔名不分大小寫）
+*.[mM][pP][gG]
+*.[mM][pP]4
+
+# 網頁版執行期快取（ffmpeg 轉檔產物，可隨時刪除重生）
+cache/
+
+# Android 建置產物與本機設定
+android/app/build/
+android/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
