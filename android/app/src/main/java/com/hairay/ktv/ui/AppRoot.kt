@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +51,7 @@ import com.hairay.ktv.ui.search.SearchPage
 import com.hairay.ktv.ui.search.SearchViewModel
 import com.hairay.ktv.ui.settings.SettingsPage
 import com.hairay.ktv.ui.settings.SettingsViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -57,10 +61,17 @@ import kotlinx.coroutines.flow.StateFlow
  * - 尚未選歌庫資料夾：中央引導卡「選擇歌庫資料夾」（SAF OpenDocumentTree，規格書 §8.1）；
  * - **顯示模式（§8.5）**：EXTERNAL（外接螢幕）→ 平板只顯示搜尋／佇列／控制列（影片在電視）；
  *   FALLBACK（備援）→ 全螢幕影片層（PlayerView 綁 App scope 同一個 player）＋半透明側欄
- *   點歌選單（可收合）。
+ *   點歌選單（可收合）；
+ * - 閒置自動隱藏（備援模式）：播放中無操作逾時側欄／控制列隱藏，任何觸控喚醒，暫停時必顯示。
  * 文案為繁中字面值（家用單語，KDoc 註明）。
  */
 private const val WIDE_BREAKPOINT_DP = 840
+
+/** 閒置自動隱藏檢查週期。 */
+private const val OVERLAY_IDLE_CHECK_MS = 500L
+
+/** 備援模式播放中無操作多久自動隱藏覆蓋 UI（側欄／控制列），讓影片全螢幕清楚可見。 */
+private const val OVERLAY_HIDE_AFTER_MS = 10_000L
 
 @Composable
 fun AppRoot(
@@ -71,6 +82,12 @@ fun AppRoot(
     displayMode: StateFlow<DisplayMode>,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // 閒置自動隱藏狀態：備援模式播放中逾時無觸控 → 隱藏側欄／控制列（見下方 LaunchedEffect）
+    val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
+    val mode by displayMode.collectAsStateWithLifecycle()
+    val overlayVisible = remember { mutableStateOf(true) }
+    val lastInteractionMs = remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // SAF 資料夾選擇器（規格書 §8.1：ACTION_OPEN_DOCUMENT_TREE；授權保存在 SettingsViewModel）
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -89,15 +106,47 @@ fun AppRoot(
         searchViewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
     }
 
+    // 閒置自動隱藏（看影片全螢幕）：備援模式播放中逾時無觸控 → 隱藏側欄／控制列；
+    // 暫停或非備援模式一律顯示（控制列才碰得到）
+    LaunchedEffect(mode, isPlaying) {
+        while (true) {
+            delay(OVERLAY_IDLE_CHECK_MS)
+            if (mode != DisplayMode.FALLBACK || !isPlaying) {
+                if (!overlayVisible.value) overlayVisible.value = true
+                continue
+            }
+            if (overlayVisible.value &&
+                System.currentTimeMillis() - lastInteractionMs.value >= OVERLAY_HIDE_AFTER_MS
+            ) {
+                overlayVisible.value = false
+            }
+        }
+    }
+
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             val libraryUri by settingsViewModel.libraryUri.collectAsStateWithLifecycle()
-            val mode by displayMode.collectAsStateWithLifecycle()
             val isWide = maxWidth >= WIDE_BREAKPOINT_DP.dp
 
-            Column(Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 任何觸控＝互動：重置閒置計時、喚醒隱藏中的覆蓋 UI。
+                    // Initial pass 只觀察不消費，不影響子元件（chip／滑桿／拖曳）的事件處理
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed }) {
+                                    lastInteractionMs.value = System.currentTimeMillis()
+                                    if (!overlayVisible.value) overlayVisible.value = true
+                                }
+                            }
+                        }
+                    },
+            ) {
                 Box(Modifier.weight(1f)) {
                     when {
                         libraryUri == null -> FolderGuideCard(
@@ -129,11 +178,15 @@ fun AppRoot(
                             queueViewModel = queueViewModel,
                             settingsViewModel = settingsViewModel,
                             displayMode = mode,
+                            overlayVisible = overlayVisible.value,
                             onPickFolder = { folderPicker.launch(null) },
                         )
                     }
                 }
-                PlayerControls(playerViewModel)
+                // 閒置隱藏時控制列一併隱藏（備援模式看影片全螢幕）
+                if (mode != DisplayMode.FALLBACK || overlayVisible.value) {
+                    PlayerControls(playerViewModel)
+                }
             }
         }
     }
@@ -199,6 +252,8 @@ private fun NarrowLayout(
  * 備援模式（規格書 §8.5）：偵測不到可用外接螢幕 → 播放器全螢幕＋半透明側邊欄叫出點歌選單。
  * 影片層為 AndroidView(PlayerView) 綁 ServiceLocator 的同一個 player（App scope 單例）；
  * 側欄含搜尋／佇列／設定（半透明黑，可收合）。
+ * 閒置自動隱藏：播放中逾時無觸控 → [overlayVisible] 轉 false，側欄與「收起選單」按鈕一併
+ * 消失讓影片全螢幕清楚可見；任何觸控喚醒、暫停時必顯示（見 AppRoot 的閒置隱藏循環）。
  */
 @Composable
 private fun FallbackLayout(
@@ -206,9 +261,13 @@ private fun FallbackLayout(
     queueViewModel: QueueViewModel,
     settingsViewModel: SettingsViewModel,
     displayMode: DisplayMode,
+    overlayVisible: Boolean,
     onPickFolder: () -> Unit,
 ) {
     var drawerOpen by rememberSaveable { mutableStateOf(true) }
+    // 覆蓋 UI 隱藏會銷毀側欄組合，if 分支內的 rememberSaveable 不會保留
+    // （本 repo listMode 曾實測踩過同款坑），故 tab 狀態提升到此處
+    var drawerTab by rememberSaveable { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         // 全螢幕影片層：綁 App scope 的同一個 player（鐵則 1）；離開組合時解除 surface，
         // 避免切換到 EXTERNAL（Presentation）時殘留舊 surface
@@ -223,16 +282,18 @@ private fun FallbackLayout(
             modifier = Modifier.fillMaxSize(),
         )
 
-        TextButton(
-            onClick = { drawerOpen = !drawerOpen },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp),
-        ) {
-            Text(if (drawerOpen) "收起選單" else "點歌選單")
+        if (overlayVisible) {
+            TextButton(
+                onClick = { drawerOpen = !drawerOpen },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
+            ) {
+                Text(if (drawerOpen) "收起選單" else "點歌選單")
+            }
         }
 
-        if (drawerOpen) {
+        if (drawerOpen && overlayVisible) {
             // 半透明側欄（§8.5 備援模式：點歌選單以半透明側邊欄叫出）
             Surface(
                 color = Color.Black.copy(alpha = 0.6f),
@@ -241,15 +302,14 @@ private fun FallbackLayout(
                     .fillMaxHeight()
                     .width(420.dp),
             ) {
-                var tab by rememberSaveable { mutableIntStateOf(0) }
                 Column {
-                    TabRow(selectedTabIndex = tab) {
-                        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("搜尋") })
-                        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("佇列") })
-                        Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("設定") })
+                    TabRow(selectedTabIndex = drawerTab) {
+                        Tab(selected = drawerTab == 0, onClick = { drawerTab = 0 }, text = { Text("搜尋") })
+                        Tab(selected = drawerTab == 1, onClick = { drawerTab = 1 }, text = { Text("佇列") })
+                        Tab(selected = drawerTab == 2, onClick = { drawerTab = 2 }, text = { Text("設定") })
                     }
                     Box(Modifier.weight(1f)) {
-                        when (tab) {
+                        when (drawerTab) {
                             0 -> SearchPage(searchViewModel, Modifier.fillMaxSize())
                             1 -> QueuePanel(queueViewModel, Modifier.fillMaxSize())
                             else -> SettingsPage(
