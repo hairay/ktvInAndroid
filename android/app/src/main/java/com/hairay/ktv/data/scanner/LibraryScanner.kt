@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import com.hairay.ktv.data.db.Song
 import com.hairay.ktv.data.db.SongDao
 import com.hairay.ktv.data.index.PinyinIndexer
@@ -74,7 +75,10 @@ class LibraryScanner(
         try {
             _progress.value = ScanProgress(state = ScanState.RUNNING)
 
-            val rootDocumentId = DocumentsContract.getDocumentId(treeUri)
+            // 必用 getTreeDocumentId：SAF picker 回傳的是 tree URI（.../tree/<docId>，無 document 段），
+            // getDocumentId 只接受 document URI，對 tree URI 會拋 IllegalArgumentException
+            // （"Invalid URI: ..."，2026-12-16 平板實測「設定目錄後掃描失敗」即此因，已修）。
+            val rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
             // 增量掃描基準：現有本機歌曲（§8.1：比對 lastModified，只處理新增與變動）
             val existingByUri = songDao.getAllLocal().associateBy { it.uri.orEmpty() }
             val walk = WalkState(treeUri = treeUri, existingByUri = existingByUri)
@@ -115,7 +119,9 @@ class LibraryScanner(
             // 取消不視為掃描失敗，往上拋還給呼叫端
             throw e
         } catch (e: Exception) {
-            // 權限失效／儲存被拔除等：以失敗狀態回報，不讓 App 當機（§11）
+            // 權限失效／儲存被拔除等：以失敗狀態回報，不讓 App 當機（§11）。
+            // logcat 留痕供遠端除錯（UI 只顯示 message，重啟即消失）。
+            Log.w(TAG, "歌庫掃描失敗: treeUri=$treeUri", e)
             val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             _progress.value = _progress.value.copy(state = ScanState.FAILED, message = reason)
             false
@@ -266,6 +272,7 @@ class LibraryScanner(
     )
 
     private companion object {
+        const val TAG = "LibraryScanner"
         const val DEFAULT_LANGUAGE = "國語"
         const val LANGUAGE_MANDARIN = "國語"
         const val LANGUAGE_TAIWANESE = "台語"
