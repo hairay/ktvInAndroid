@@ -7,6 +7,7 @@ import com.hairay.ktv.data.repo.QueueRepository
 import com.hairay.ktv.data.repo.SongRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -51,6 +52,22 @@ class SearchViewModel(
     /** 歌手模式（顯示歌手清單供點選）。 */
     private val _artistMode = MutableStateFlow(false)
     val artistMode: StateFlow<Boolean> = _artistMode.asStateFlow()
+
+    /**
+     * 結果呈現模式：false＝卡片、true＝緊湊單行列表（列表選擇方式）。
+     * 存 ViewModel 而非 rememberSaveable：分頁 when 分支切換會銷毀重組合，
+     * rememberSaveable 在此情境不保留（平板實測）， ViewModel 狀態跨分頁存活。
+     */
+    private val _listMode = MutableStateFlow(false)
+    val listMode: StateFlow<Boolean> = _listMode.asStateFlow()
+
+    /** 切換卡片／列表呈現。 */
+    fun onListModeChange(enabled: Boolean) {
+        _listMode.value = enabled
+    }
+
+    /** 一次性 UI 訊息（Snackbar：點歌／插播回饋，AppRoot 統一顯示；列表模式無實體按鈕，尤其需要）。 */
+    val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** 全部歌手清單（SELECT DISTINCT artist）。 */
     val artists: StateFlow<List<String>> = songRepository.artists()
@@ -109,6 +126,7 @@ class SearchViewModel(
     fun addToQueue(song: Song, insertNext: Boolean) {
         viewModelScope.launch {
             if (insertNext) queueRepository.insertNext(song) else queueRepository.append(song)
+            messages.emit(if (insertNext) "已插播：${song.title}" else "已點歌：${song.title}")
         }
     }
 

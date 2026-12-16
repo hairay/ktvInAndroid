@@ -1,5 +1,8 @@
 package com.hairay.ktv.ui.search
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hairay.ktv.data.db.Song
@@ -46,7 +52,9 @@ import com.hairay.ktv.data.repo.SongRepository
  * 搜尋頁（規格書 §9、§10）：搜尋框、**注音鍵盤**（toggle、聲母韻母網格＋空白／刪除，§9）、
  * 語言 chips（分類入口）、字數選單、快捷列（全部／最愛／最近／熱門）、**歌手入口**（§9：
  * 歌手清單→點選以歌手篩選）、結果卡（歌名／歌手／語言徽章／⭐最愛／插播／點歌）；
- * 空結果顯示「找不到歌曲」。
+ * **列表模式**（「列表選擇方式」）：緊湊單行列表一列一首歌（⭐＋歌名＋歌手），
+ * 點擊列＝點歌、長按＝插播，一屏可掃更多歌，與結果卡以 chip 切換；
+ * 空結果顯示「找不到歌曲」。點歌／插播以 Snackbar 回饋（AppRoot 統一顯示）。
  */
 private val LANGUAGES = listOf("國語", "台語", "粵語", "英語")
 
@@ -73,6 +81,7 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
     val artistMode by viewModel.artistMode.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
     val artistFilter by viewModel.artistFilter.collectAsStateWithLifecycle()
+    val listMode by viewModel.listMode.collectAsStateWithLifecycle()
     var zhuyinKeyboardOn by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize().padding(12.dp)) {
@@ -106,6 +115,13 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
                     label = { Text("歌手：$selected ✕") },
                 )
             }
+            Spacer(Modifier.weight(1f))
+            // 結果呈現切換：卡片 ↔ 緊湊列表（列表選擇方式）
+            FilterChip(
+                selected = listMode,
+                onClick = { viewModel.onListModeChange(!listMode) },
+                label = { Text(if (listMode) "列表" else "卡片") },
+            )
         }
 
         // 快捷列（FR-11）
@@ -186,17 +202,38 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
                 )
             }
 
-            else -> LazyColumn(
-                modifier = Modifier.weight(1f).padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(results, key = { it.id }) { song ->
-                    SongCard(
-                        song = song,
-                        onInsertNext = { viewModel.addToQueue(song, insertNext = true) },
-                        onAppend = { viewModel.addToQueue(song, insertNext = false) },
-                        onToggleFavorite = { viewModel.toggleFavorite(song) },
+            else -> if (listMode) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "點擊＝點歌、長按＝插播；⭐ 切換最愛",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                     )
+                    LazyColumn(Modifier.weight(1f)) {
+                        items(results, key = { it.id }) { song ->
+                            SongRow(
+                                song = song,
+                                onInsertNext = { viewModel.addToQueue(song, insertNext = true) },
+                                onAppend = { viewModel.addToQueue(song, insertNext = false) },
+                                onToggleFavorite = { viewModel.toggleFavorite(song) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(results, key = { it.id }) { song ->
+                        SongCard(
+                            song = song,
+                            onInsertNext = { viewModel.addToQueue(song, insertNext = true) },
+                            onAppend = { viewModel.addToQueue(song, insertNext = false) },
+                            onToggleFavorite = { viewModel.toggleFavorite(song) },
+                        )
+                    }
                 }
             }
         }
@@ -331,6 +368,58 @@ private fun SongCard(
             Spacer(Modifier.width(8.dp))
             Button(onClick = onAppend) { Text("點歌") }
         }
+    }
+}
+
+/**
+ * 緊湊單行列表列（列表選擇方式）：一列一首歌——⭐最愛、歌名（權重）、歌手，
+ * 列尾細分隔線；點擊列＝點歌（append）、長按＝插播（insertNext）、點⭐＝切換最愛。
+ * 點歌／插播結果經 SearchViewModel.messages → AppRoot Snackbar 回饋。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SongRow(
+    song: Song,
+    onInsertNext: () -> Unit,
+    onAppend: () -> Unit,
+    onToggleFavorite: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onAppend, onLongClick = onInsertNext)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (song.isFavorite) Icons.Filled.Star else Icons.Outlined.Star,
+                contentDescription = if (song.isFavorite) "取消最愛" else "加入最愛",
+                tint = if (song.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(onClick = onToggleFavorite)
+                    .padding(10.dp),
+            )
+            Text(
+                song.title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 2.dp),
+            )
+            Text(
+                song.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(0.6f),
+            )
+        }
+        HorizontalDivider()
     }
 }
 

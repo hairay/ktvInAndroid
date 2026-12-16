@@ -84,6 +84,10 @@ fun AppRoot(
     LaunchedEffect(settingsViewModel) {
         settingsViewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
     }
+    // 點歌／插播回饋（列表模式無實體按鈕，Snackbar 是唯一回饋）
+    LaunchedEffect(searchViewModel) {
+        searchViewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
+    }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
         BoxWithConstraints(
