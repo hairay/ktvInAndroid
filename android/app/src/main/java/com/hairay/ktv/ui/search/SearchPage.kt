@@ -3,7 +3,9 @@ package com.hairay.ktv.ui.search
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,21 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -85,17 +85,23 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
     var zhuyinKeyboardOn by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize().padding(12.dp)) {
+        // placeholder 而非 label：省一行高度（備援側欄 420dp 的垂直空間寸土寸金，平板實測
+        // label 版搜尋框佔 99dp，字級放大後更高，結果區被壓到剩不到一行）
         OutlinedTextField(
             value = query,
             onValueChange = viewModel::onQueryChange,
-            label = { Text("歌名／歌手／拼音／注音") },
+            placeholder = { Text("歌名／歌手／拼音／注音") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
 
-        // 注音鍵盤 toggle（規格 §9 搜尋區：注音鍵盤）
+        // 注音鍵盤 toggle（規格 §9 搜尋區：注音鍵盤）＋ 模式切換＋快捷列（FR-11）：
+        // 水平捲動——窄側欄寬度放不下全部 chip，可滑動，不再擠壓換行
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
@@ -115,20 +121,12 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
                     label = { Text("歌手：$selected ✕") },
                 )
             }
-            Spacer(Modifier.weight(1f))
             // 結果呈現切換：卡片 ↔ 緊湊列表（列表選擇方式）
             FilterChip(
                 selected = listMode,
                 onClick = { viewModel.onListModeChange(!listMode) },
                 label = { Text(if (listMode) "列表" else "卡片") },
             )
-        }
-
-        // 快捷列（FR-11）
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             FilterChip(
                 selected = quickFilter == SongRepository.QuickFilter.ALL,
                 onClick = { viewModel.onQuickFilterChange(SongRepository.QuickFilter.ALL) },
@@ -151,10 +149,14 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
             )
         }
 
-        // 語言 chips ＋ 字數選單
+        // 語言 chips（分類入口）＋字數選單：水平捲動，字數為 chip＋彈出選單
+        // （Popup 不佔版面高度；舊 ExposedDropdownMenuBox 實測在列內保留 ~200dp 高，
+        // 把結果區壓到剩一行）
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
@@ -169,7 +171,6 @@ fun SearchPage(viewModel: SearchViewModel, modifier: Modifier = Modifier) {
                     label = { Text(lang) },
                 )
             }
-            Spacer(Modifier.weight(1f))
             TitleLengthMenu(
                 selected = titleLength,
                 onSelect = viewModel::onTitleLengthChange,
@@ -295,23 +296,24 @@ private fun ZhuyinKeyboard(onInsert: (String) -> Unit, onBackspace: () -> Unit) 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 字數篩選（規格 §9）：FilterChip＋DropdownMenu 彈出選單。
+ * 不用 ExposedDropdownMenuBox：其錨定欄位在列內保留整個選單的高度（平板實測 ~200dp），
+ * 備援窄側欄的結果區會被壓到不足一行；DropdownMenu 為 Popup，不佔版面高度。
+ */
 @Composable
 private fun TitleLengthMenu(selected: Int?, onSelect: (Int?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val label = TITLE_LENGTH_OPTIONS.first { it.first == selected }.second
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-        OutlinedTextField(
-            value = label,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("字數") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            // material3 1.3.0（BOM 2024.09.02）：menuAnchor(MenuAnchorType) 新 API（1.4.0 起改名
-            // ExposedDropdownMenuAnchorType）；查證見 README
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).width(150.dp),
+    Box {
+        FilterChip(
+            selected = selected != null,
+            onClick = { expanded = !expanded },
+            label = { Text("字數：${selected ?: "全部"}") },
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
             TITLE_LENGTH_OPTIONS.forEach { (value, text) ->
                 DropdownMenuItem(
                     text = { Text(text) },
